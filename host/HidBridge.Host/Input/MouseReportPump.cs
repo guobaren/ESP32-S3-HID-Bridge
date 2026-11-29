@@ -9,8 +9,7 @@ namespace HidBridge.Host.Input;
 
 internal sealed class MouseReportPump : IDisposable
 {
-    private const int OutputFrequencyHz = 500;
-    private const int OutputIntervalMilliseconds = 1000 / OutputFrequencyHz;
+    internal const int OutputFrequencyHz = 1000;
     private const int CoarseWakeIntervalMilliseconds = 1;
     private const uint CreateWaitableTimerHighResolution = 0x00000002;
     private const uint TimerAllAccess = 0x001F0003;
@@ -115,7 +114,7 @@ internal sealed class MouseReportPump : IDisposable
         _senderThread = new Thread(SenderLoop)
         {
             IsBackground = true,
-            Name = "HidBridge.Mouse500Hz",
+            Name = "HidBridge.MouseReportPump",
             Priority = ThreadPriority.AboveNormal,
         };
         _senderThread.Start();
@@ -658,7 +657,7 @@ internal sealed class MouseReportPump : IDisposable
     }
 
     private static string FormatStatistics(MouseStatisticsSnapshot statistics) =>
-        $"鼠标统计（500 Hz）：原始事件={statistics.RawEventCount}，采集位移=({statistics.CapturedX},{statistics.CapturedY})，" +
+        $"鼠标统计（{OutputFrequencyHz} Hz）：原始事件={statistics.RawEventCount}，采集位移=({statistics.CapturedX},{statistics.CapturedY})，" +
         $"定时tick={statistics.SenderTickCount}，" +
         $"已提交报告={statistics.SubmittedReportCount}，已提交位移=({statistics.SubmittedX},{statistics.SubmittedY})，" +
         $"待发送=({statistics.PendingX},{statistics.PendingY})，按钮转换={statistics.ButtonTransitionCount}，" +

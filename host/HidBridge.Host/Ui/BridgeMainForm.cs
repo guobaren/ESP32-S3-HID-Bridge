@@ -161,7 +161,7 @@ internal sealed class BridgeMainForm : Form
                 ? (_udpSmoothingSlotsBox.SelectedIndex + 1) * 5 : 0);
             AppendLog(_udpSmoothingCheckBox.Checked
                 ? $"UDP 平滑已开启：M 板按 {(_udpSmoothingSlotsBox.SelectedIndex + 1) * 5} 个 1 ms 槽输出，P 不再平滑。"
-                : "UDP 平滑已关闭：EXE 以 500 Hz 聚合发送，开发板在下一 USB 周期直接输出。");
+                : $"UDP 平滑已关闭：EXE 以 {MouseReportPump.OutputFrequencyHz} Hz 聚合发送，开发板在下一 USB 周期直接输出。");
         };
         _outputSensitivityTrackBar = new TrackBar
         {

@@ -505,11 +505,12 @@ static void CheckMouseAggregation()
         Thread.Sleep(5);
     }
     long[] timestamps = transport.MouseTimestamps().Skip(timingStart).Take(20).ToArray();
-    Require(timestamps.Length == 20, "500 Hz 发送线程未送完按钮测试序列");
+    Require(timestamps.Length == 20, "1000 Hz 发送线程未送完按钮测试序列");
     double elapsedMilliseconds =
         (timestamps[^1] - timestamps[0]) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
-    Require(elapsedMilliseconds >= 30, "报告被集中突发发送，未遵守 500 Hz 上限");
-    Require(elapsedMilliseconds < 500, "500 Hz 发送线程出现异常长时间停顿");
+    Require(elapsedMilliseconds >= 15, $"报告过于集中：20 份报告跨 {elapsedMilliseconds:F2} ms");
+    Require(elapsedMilliseconds < 36, $"报告节拍未达到 1000 Hz 测试要求：20 份报告跨 {elapsedMilliseconds:F2} ms");
+    Console.WriteLine($"1000 Hz 鼠标报告泵检查：20 份按键报告首尾间隔 {elapsedMilliseconds:F2} ms。");
 
     pump.ResetAndSendRelease(false);
     int countAfterStop = transport.MouseReports().Length;
@@ -580,8 +581,8 @@ static void CheckSimulatedUdpInputAggregation()
     using MouseReportPump pump = new(transport);
     pump.ConfigureSimulatedUdpInput(true, 100);
     pump.ResetAndSendRelease(true);
-    Require(pump.SimulatedUdpInputEnabled, "500 Hz 泵未保持模拟 UDP 开关状态");
-    Require(pump.SimulatedUdpInputFrequencyHz == 100, "500 Hz 泵未保持模拟 UDP 频率");
+    Require(pump.SimulatedUdpInputEnabled, "鼠标报告泵未保持模拟 UDP 开关状态");
+    Require(pump.SimulatedUdpInputFrequencyHz == 100, "鼠标报告泵未保持模拟 UDP 频率");
 
     pump.Accumulate(1, true, 0, 0, 0, 0);
     DateTime deadline = DateTime.UtcNow.AddSeconds(2);
@@ -882,11 +883,11 @@ static void CheckUdpMouseSmoothing()
         Thread.Sleep(2);
     }
     BridgeMouseReport[] actual = transport.BridgeMouseReports();
-    Require(actual.Length == 1, $"Host 应把单条 UDP 命令聚合为 1 个 500 Hz 桥接报告，实际={actual.Length}");
+    Require(actual.Length == 1, $"Host 应把单条 UDP 命令聚合为 1 个 1000 Hz 桥接报告，实际={actual.Length}");
     Require(actual[0].Report == new MouseReport(0, 40, -20, 20, -20), "桥接报告位移总量不正确");
     Require(actual[0].FirmwareSmoothingSlots == 5, "桥接报告未要求固件执行 5 槽平滑");
     Console.WriteLine(
-        "UDP 平滑职责检查：Host 以单个 500 Hz 桥接报告发送完整位移并携带 slots=5；" +
+        "UDP 平滑职责检查：Host 以单个 1000 Hz 桥接报告发送完整位移并携带 slots=5；" +
         "实际 1 ms 分摊和连续命令重叠由固件纯 C 测试验证。");
 }
 
@@ -956,9 +957,9 @@ static void CheckMouseStatisticsLoggingDoesNotBlockPump()
             (timestamps[^1] - injectedTimestamp) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
         Require(
             completionMilliseconds < 50,
-            $"统计日志阻塞拖慢 500 Hz 聚合输出：{completionMilliseconds:F1} ms");
+            $"统计日志阻塞拖慢 1000 Hz 聚合输出：{completionMilliseconds:F1} ms");
         Console.WriteLine(
-            $"鼠标统计异步检查：日志线程阻塞时单份 500 Hz 聚合报告仍完成，耗时={completionMilliseconds:F1} ms。 ");
+            $"鼠标统计异步检查：日志线程阻塞时单份 1000 Hz 聚合报告仍完成，耗时={completionMilliseconds:F1} ms。 ");
     }
     finally
     {

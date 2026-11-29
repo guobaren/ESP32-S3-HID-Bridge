@@ -635,7 +635,7 @@ internal sealed class SerialBridge : IBridgeTransport, IMakcuModeHandshake
             }
 
             // 不主动等待：只合并上一次 CH340 写入阻塞期间自然积累的帧。
-            // 这样既不阻塞 500 Hz 采集线程，也不会人为造成多帧突发。
+            // 这样既不阻塞 鼠标报告泵，也不会人为造成多帧突发。
             while (true)
             {
                 SerialPort? port;
