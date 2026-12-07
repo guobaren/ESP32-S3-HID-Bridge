@@ -130,6 +130,11 @@ static volatile bool s_makcu_runtime_requested;
 static volatile bool s_makcu_mode_enabled;
 static volatile uint32_t s_uart0_current_baud = CONTROL_BAUD_DEFAULT;
 
+bool dual_uart0_control_makcu_active(void)
+{
+    return __atomic_load_n(&s_makcu_mode_enabled, __ATOMIC_ACQUIRE);
+}
+
 typedef struct {
     bool active;
     bool sequence_initialized;

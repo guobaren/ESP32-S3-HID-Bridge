@@ -132,3 +132,4 @@ bool dual_uart1_profile_waiting_host(void);
 
 /* 克隆是否已完成（鼠标侧：收到成功 Profile ACK 之后为真）。 */
 bool dual_uart1_clone_ready(void);
+bool dual_uart1_clone_motion_merge_ready(void);

@@ -533,3 +533,43 @@ bool hid_mouse_report_add_axes(
         write_axis(report, report_length, &layout->wheel, wheel + delta_wheel) &&
         write_axis(report, report_length, &layout->pan, pan + delta_pan);
 }
+
+static int32_t extend_axis(const hid_mouse_axis_field_t *axis,
+                           int32_t original, int16_t delta)
+{
+    /* 原报告的值超出描述符时，保持原值及待发位移。 */
+    if (original < axis->logical_minimum || original > axis->logical_maximum) {
+        return original;
+    }
+    const int64_t sum = (int64_t)original + delta;
+    if (sum < axis->logical_minimum) return axis->logical_minimum;
+    if (sum > axis->logical_maximum) return axis->logical_maximum;
+    return (int32_t)sum;
+}
+
+bool hid_mouse_report_merge_xy(
+    uint8_t *report, size_t report_length,
+    const hid_mouse_report_layout_t *layout, int16_t *x, int16_t *y)
+{
+    if (report == NULL || layout == NULL || !layout->valid ||
+        report_length != layout->report_bytes || x == NULL || y == NULL) {
+        return false;
+    }
+    int32_t physical_x;
+    int32_t physical_y;
+    if (!read_axis(report, report_length, &layout->x, &physical_x) ||
+        !read_axis(report, report_length, &layout->y, &physical_y)) {
+        return false;
+    }
+    const int32_t merged_x = extend_axis(&layout->x, physical_x, *x);
+    const int32_t merged_y = extend_axis(&layout->y, physical_y, *y);
+    if ((merged_x != physical_x &&
+         !write_axis(report, report_length, &layout->x, merged_x)) ||
+        (merged_y != physical_y &&
+         !write_axis(report, report_length, &layout->y, merged_y))) {
+        return false;
+    }
+    *x = (int16_t)(merged_x - physical_x);
+    *y = (int16_t)(merged_y - physical_y);
+    return true;
+}

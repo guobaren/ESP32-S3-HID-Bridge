@@ -85,3 +85,8 @@ bool hid_mouse_report_add_axes(
     int32_t delta_y,
     int32_t delta_wheel,
     int32_t delta_pan);
+
+/* 只改 X/Y，并回传实际合入的位移，供调用方保留剩余量。 */
+bool hid_mouse_report_merge_xy(
+    uint8_t *report, size_t report_length,
+    const hid_mouse_report_layout_t *layout, int16_t *x, int16_t *y);

@@ -521,6 +521,7 @@ static volatile uint32_t s_motion_queue_drops;
 static volatile uint32_t s_vendor_queue_overflows;
 static volatile uint32_t s_vendor_queue_drops;
 static uint32_t s_vendor_hid_session_generation = 1U;
+static int64_t s_clone_ack_us;
 static uint32_t s_vendor_control_session_generation = 1U;
 static bool s_role_ack_logged;
 /* P：本会话唯一一次 PROFILE_REQUEST 的事务状态。 */
@@ -1030,6 +1031,7 @@ static bool accept_peer_frame(const dual_frame_t *frame)
             dual_status_led_set_flow_error(!accepted);
             if (link_profile_ack_updates_hid_state(true, accepted)) {
                 /* M 侧只有绑定当前活动传输的成功确认才能推进 HID 状态。 */
+                __atomic_store_n(&s_clone_ack_us, esp_timer_get_time(), __ATOMIC_RELEASE);
                 dual_uart1_set_usb_state(DUAL_USB_STATE_HID_CONNECTED);
                 ESP_LOGI(TAG, "收到Profile %s：transfer=%" PRIu32 " crc=%08" PRIX32
                          " conn=%" PRIu32 "；本端HID状态更新为已连接",
@@ -3303,6 +3305,14 @@ void dual_uart1_collect_stats(dual_stats_snapshot_t *snapshot)
 bool dual_uart1_clone_ready(void)
 {
     return s_usb_state == DUAL_USB_STATE_HID_CONNECTED;
+}
+
+bool dual_uart1_clone_motion_merge_ready(void)
+{
+    const int64_t ack_us = __atomic_load_n(&s_clone_ack_us, __ATOMIC_ACQUIRE);
+    return dual_uart1_clone_ready() && ack_us != 0 &&
+        esp_timer_get_time() - ack_us >= DUAL_PROXY_CLONE_HANDSHAKE_GRACE_US &&
+        !dual_uart1_profile_transfer_in_flight();
 }
 
 bool dual_uart1_profile_transfer_in_flight(void)

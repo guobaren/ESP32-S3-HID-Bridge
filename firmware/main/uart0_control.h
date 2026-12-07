@@ -25,6 +25,7 @@ esp_err_t dual_uart0_control_start(
 
 /* 由 UART 控制任务清空待发送软件位移并释放按钮。 */
 void dual_uart0_control_cancel_software_input(void);
+bool dual_uart0_control_makcu_active(void);
 
 #if DUAL_PROXY_ENABLE_MAKCU_V4_API
 /* Called by the M raw-report worker before forwarding each physical report. */

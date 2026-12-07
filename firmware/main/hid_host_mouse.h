@@ -28,6 +28,9 @@ esp_err_t dual_hid_host_stop(void);
 esp_err_t dual_hid_host_stop_for_role_probe(void);
 bool dual_hid_host_device_present(void);
 bool dual_hid_host_mouse_present(void);
+esp_err_t dual_hid_host_motion_merge_init(void);
+void dual_hid_host_send_software_report(const dual_frame_t *frame);
+void dual_hid_host_cancel_motion_merge(void);
 #if DUAL_PROXY_ENABLE_MAKCU_ASCII_API
 uint8_t dual_hid_host_makcu_physical_buttons(void);
 #endif

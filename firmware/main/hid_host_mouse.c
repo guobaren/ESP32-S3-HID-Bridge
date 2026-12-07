@@ -36,10 +36,123 @@
 #define VENDOR_USE_DIRECT_URB 1
 #include "uart1_link.h"
 
+static const char *TAG = "dual_hid_host";
+
 #define HID_EVENT_QUEUE_LENGTH 128
 #define HID_REPORT_QUEUE_LENGTH 128
 #define HID_RAW_REPORT_MAX 64
 #define HID_PROFILE_DEBOUNCE_MS 200
+#define SOFTWARE_MERGE_WINDOW_US 1000U
+
+static StaticSemaphore_t s_motion_merge_mutex_storage;
+static SemaphoreHandle_t s_motion_merge_mutex;
+static esp_timer_handle_t s_motion_merge_timer;
+static dual_frame_t s_motion_merge_frame;
+static int64_t s_motion_merge_deadline_us;
+static uint8_t s_motion_merge_software_buttons;
+
+static int16_t read_motion_axis(const uint8_t *axis)
+{
+    return (int16_t)((uint16_t)axis[0] | ((uint16_t)axis[1] << 8));
+}
+
+static void write_motion_axis(uint8_t *axis, int16_t value)
+{
+    axis[0] = (uint8_t)value;
+    axis[1] = (uint8_t)((uint16_t)value >> 8);
+}
+
+static void send_software_motion(const dual_frame_t *frame)
+{
+    if (dual_uart1_send_software_mouse(frame->payload, frame->payload_length) != ESP_OK) {
+        ESP_LOGW(TAG, "软件MouseReport无法送入板间UART，发送release");
+        (void)dual_uart1_send_software_release();
+    }
+}
+
+static void clear_motion_merge_locked(void)
+{
+    s_motion_merge_deadline_us = 0;
+    (void)esp_timer_stop(s_motion_merge_timer);
+}
+
+static bool motion_merge_session_ready(void)
+{
+    return dual_uart1_clone_ready() && !dual_uart1_profile_transfer_in_flight();
+}
+
+static void send_pending_motion_locked(void)
+{
+    clear_motion_merge_locked();
+    if (motion_merge_session_ready() && dual_uart0_control_makcu_active()) {
+        send_software_motion(&s_motion_merge_frame);
+    }
+}
+
+static void motion_merge_timeout(void *argument)
+{
+    (void)argument;
+    xSemaphoreTake(s_motion_merge_mutex, portMAX_DELAY);
+    if (s_motion_merge_deadline_us != 0 &&
+        esp_timer_get_time() >= s_motion_merge_deadline_us) {
+        send_pending_motion_locked();
+    }
+    xSemaphoreGive(s_motion_merge_mutex);
+}
+
+esp_err_t dual_hid_host_motion_merge_init(void)
+{
+    const esp_timer_create_args_t args = {
+        .callback = motion_merge_timeout,
+        .name = "motion_merge",
+    };
+    const esp_err_t result = esp_timer_create(&args, &s_motion_merge_timer);
+    if (result == ESP_OK) {
+        s_motion_merge_mutex = xSemaphoreCreateMutexStatic(&s_motion_merge_mutex_storage);
+    }
+    return result;
+}
+
+void dual_hid_host_cancel_motion_merge(void)
+{
+    if (s_motion_merge_mutex == NULL) return;
+    xSemaphoreTake(s_motion_merge_mutex, portMAX_DELAY);
+    clear_motion_merge_locked();
+    s_motion_merge_software_buttons = 0U;
+    xSemaphoreGive(s_motion_merge_mutex);
+}
+
+void dual_hid_host_send_software_report(const dual_frame_t *frame)
+{
+    if (s_motion_merge_mutex == NULL) {
+        send_software_motion(frame);
+        return;
+    }
+
+    xSemaphoreTake(s_motion_merge_mutex, portMAX_DELAY);
+    const uint8_t *payload = frame->payload;
+    const bool merge = dual_uart0_control_makcu_active() &&
+        dual_uart1_clone_motion_merge_ready() &&
+        s_motion_merge_software_buttons == 0U && payload[0] == 0U &&
+        payload[5] == 0U && payload[6] == 0U &&
+        (frame->payload_length == 7U || payload[7] == 0U) &&
+        (read_motion_axis(&payload[1]) != 0 || read_motion_axis(&payload[3]) != 0);
+    if (s_motion_merge_deadline_us != 0) {
+        /* 新报告到达也不延后上一份位移的截止时间。按钮和滚轮仍按原顺序入队。 */
+        send_pending_motion_locked();
+    }
+    s_motion_merge_software_buttons = payload[0];
+    if (merge) {
+        s_motion_merge_frame = *frame;
+        s_motion_merge_deadline_us = esp_timer_get_time() + SOFTWARE_MERGE_WINDOW_US;
+        if (esp_timer_start_once(s_motion_merge_timer, SOFTWARE_MERGE_WINDOW_US) != ESP_OK) {
+            send_pending_motion_locked();
+        }
+    } else {
+        send_software_motion(frame);
+    }
+    xSemaphoreGive(s_motion_merge_mutex);
+}
 #define HID_INTERFACE_SLOT_COUNT HID_PROFILE_MAX_REPORT_DESCRIPTORS
 #define HID_CONTROL_QUEUE_LENGTH 128
 #define HID_CONTROL_TASK_STACK 4096
@@ -60,7 +173,6 @@
                            TASK_EXIT_HID_EVENT | TASK_EXIT_REPORT | \
                            TASK_EXIT_CONTROL | TASK_EXIT_STATS | TASK_EXIT_STALL_WATCH)
 
-static const char *TAG = "dual_hid_host";
 
 typedef struct {
     volatile uint32_t received;
@@ -1059,6 +1171,7 @@ static void profile_publish_task(void *argument)
         }
         memcpy(s_profile_serialized_blob, s_profile_serialized_staging, blob_length);
         s_profile_serialized_length = blob_length;
+        dual_hid_host_cancel_motion_merge();
         const esp_err_t queued = dual_uart1_queue_profile(
             s_profile_serialized_blob, blob_length, crc32);
         xSemaphoreGive(s_profile_mutex);
@@ -1396,6 +1509,46 @@ static int64_t s_cycle_input_wait_us;
 static volatile uint32_t s_root_port_cycles;
 static const char *s_hid_recover_reason;
 
+static esp_err_t forward_mouse_report(const raw_report_event_t *event)
+{
+    if (event->length == 0U) return ESP_ERR_INVALID_SIZE;
+    if (s_motion_merge_mutex != NULL && event->mouse_report) {
+        xSemaphoreTake(s_motion_merge_mutex, portMAX_DELAY);
+        if (s_motion_merge_deadline_us != 0 &&
+            esp_timer_get_time() < s_motion_merge_deadline_us &&
+            dual_uart0_control_makcu_active() &&
+            dual_uart1_clone_motion_merge_ready() && !dual_hid_host_vendor_busy()) {
+            uint8_t merged[HID_RAW_REPORT_MAX];
+            memcpy(merged, event->data, event->length);
+            const int16_t pending_x = read_motion_axis(&s_motion_merge_frame.payload[1]);
+            const int16_t pending_y = read_motion_axis(&s_motion_merge_frame.payload[3]);
+            int16_t used_x = pending_x;
+            int16_t used_y = pending_y;
+            if (hid_mouse_report_merge_xy(merged, event->length, &event->mouse_layout,
+                                          &used_x, &used_y) &&
+                (used_x != 0 || used_y != 0)) {
+                const esp_err_t result = dual_uart1_send_raw_hid_input(
+                    event->interface_number, event->report_id, merged, event->length);
+                if (result == ESP_OK) {
+                    if (used_x == pending_x && used_y == pending_y) {
+                        clear_motion_merge_locked();
+                    } else {
+                        write_motion_axis(&s_motion_merge_frame.payload[1],
+                                          (int16_t)(pending_x - used_x));
+                        write_motion_axis(&s_motion_merge_frame.payload[3],
+                                          (int16_t)(pending_y - used_y));
+                    }
+                }
+                xSemaphoreGive(s_motion_merge_mutex);
+                return result;
+            }
+        }
+        xSemaphoreGive(s_motion_merge_mutex);
+    }
+    return dual_uart1_send_raw_hid_input(
+        event->interface_number, event->report_id, event->data, event->length);
+}
+
 static void raw_report_task(void *argument)
 {
     (void)argument;
@@ -1574,11 +1727,7 @@ static void raw_report_task(void *argument)
          * 注意：本模块的 `on_mouse_report` 回调在物理路径上不会被调用，这里的判定才是
          * 生效路径——历史教训是"只改那边等于没生效"。
          */
-        const esp_err_t forward_result = event.length == 0U
-            ? ESP_ERR_INVALID_SIZE
-            : dual_uart1_send_raw_hid_input(
-                  event.interface_number, event.report_id, event.data,
-                  event.length);
+        const esp_err_t forward_result = forward_mouse_report(&event);
         if (forward_result != ESP_OK) {
             ++s_errors;
             ++s_vendor_input_failures;

@@ -1249,6 +1249,20 @@ static void test_dynamic_mouse_report_layout(void)
     };
     assert(memcmp(report, expected, sizeof(expected)) == 0);
 
+    /* C539 X/Y 的范围是 -32767..32767。饱和时只扣本帧实际合入的量。 */
+    uint8_t merged[8] = {0x01, 0x80, 0xfd, 0x7f, 0x03, 0x80, 0x04, 0xfb};
+    int16_t used_x = 10;
+    int16_t used_y = -10;
+    assert(hid_mouse_report_merge_xy(merged, sizeof(merged), &layout, &used_x, &used_y));
+    assert(used_x == 2 && used_y == -2);
+    const uint8_t saturated[8] = {0x01, 0x80, 0xff, 0x7f, 0x01, 0x80, 0x04, 0xfb};
+    assert(memcmp(merged, saturated, sizeof(saturated)) == 0);
+    used_x = -5;
+    used_y = 5;
+    assert(hid_mouse_report_merge_xy(merged, sizeof(merged), &layout, &used_x, &used_y));
+    assert(used_x == -5 && used_y == 5 && merged[2] == 0xfa && merged[4] == 0x06);
+    assert(!hid_mouse_report_merge_xy(merged, sizeof(merged) - 1, &layout, &used_x, &used_y));
+
     uint8_t physical_masked[8] = {
         0x01, 0x00, 0x7b, 0x00, 0x38, 0xff, 0x04, 0xfb,
     };

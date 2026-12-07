@@ -98,6 +98,7 @@ static uint32_t read_u32_le(const uint8_t *value)
 static void on_software_release(void)
 {
     if (s_role == DUAL_ROLE_MOUSE_HOST) {
+        dual_hid_host_cancel_motion_merge();
         if (dual_uart1_send_software_release() != ESP_OK) {
             ESP_LOGW(TAG, "软件release无法送入板间UART");
         }
@@ -114,10 +115,7 @@ static void on_software_frame(const dual_frame_t *frame)
     }
     if (s_role == DUAL_ROLE_MOUSE_HOST) {
         /* 诊断注入不依赖物理鼠标是否在位；后续链路/克隆门控如实决定能否送达。 */
-        if (dual_uart1_send_software_mouse(frame->payload, frame->payload_length) != ESP_OK) {
-            ESP_LOGW(TAG, "软件MouseReport无法送入板间UART，发送release");
-            (void)dual_uart1_send_software_release();
-        }
+        dual_hid_host_send_software_report(frame);
     } else if (s_role == DUAL_ROLE_PC_DEVICE) {
         dual_pc_hid_software_report(
             frame->payload[0],
@@ -694,6 +692,7 @@ static void on_mouse_release(bool device_gone)
     if (s_role != DUAL_ROLE_MOUSE_HOST) {
         return;
     }
+    dual_hid_host_cancel_motion_merge();
     const link_release_plan_t plan = link_release_plan(device_gone);
     if (plan.record_input_error) {
         /* 输入/报告异常（device_gone=false）：只释放按钮并记录输入错误，
@@ -1095,6 +1094,11 @@ static esp_err_t restart_role_probe(void)
 void app_main(void)
 {
     ESP_ERROR_CHECK(dual_uart0_output_init());
+    const esp_err_t motion_merge_result = dual_hid_host_motion_merge_init();
+    if (motion_merge_result != ESP_OK) {
+        ESP_LOGW(TAG, "位移合并定时器启动失败：%s，保留独立转发",
+                 esp_err_to_name(motion_merge_result));
+    }
     const esp_err_t uart0_control_result = dual_uart0_control_start(
         DUAL_ROLE_UNRESOLVED, NULL, NULL, NULL);
     if (uart0_control_result != ESP_OK) {

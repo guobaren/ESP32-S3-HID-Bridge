@@ -53,7 +53,6 @@
  * 移动就识别失败 / 显示连接异常”（用户实测：等识别完再移动就没问题）。
  * 因此移动报文在握手窗口内可丢，厂商报文不可丢。
  */
-#define CLONE_HANDSHAKE_GRACE_US 2500000LL
 #define VENDOR_BUSY_WINDOW_US 400000LL
 /* 移动报文在应用层停留时间的峰值（到达→提交），单位微秒。 */
 static volatile int64_t s_motion_latency_peak_us;
@@ -1068,7 +1067,7 @@ static void vendor_input_task(void *argument)
          * 都要等克隆就绪，最长 5000 ms——握手期克隆正在安装，队头一条移动报文
          * 就能把整条队列卡住数秒，G HUB 的 GET 请求全排在后面超时。
          * 移动报文不需要等：没就绪就直接丢（等识别完再移动不会丢，见
-         * CLONE_HANDSHAKE_GRACE_US 的注释）。
+         * DUAL_PROXY_CLONE_HANDSHAKE_GRACE_US）。
          */
         const bool motion_only = item.motion_only;
         if (motion_only && item.enqueued_us != 0) {
@@ -1779,7 +1778,7 @@ void dual_pc_hid_handle_vendor_frame(const dual_frame_t *frame)
         const int64_t now_us = esp_timer_get_time();
         if (motion_only) {
             const bool handshake_window = s_clone_mount_us != 0 &&
-                now_us - s_clone_mount_us < CLONE_HANDSHAKE_GRACE_US;
+                now_us - s_clone_mount_us < DUAL_PROXY_CLONE_HANDSHAKE_GRACE_US;
             const bool vendor_busy = vendor_burst_active();
             if (handshake_window || vendor_busy) {
                 queue_metric_increment(&s_vendor_input_queue_metrics.received);
@@ -2158,6 +2157,15 @@ void dual_pc_hid_collect_stats(dual_stats_snapshot_t *snapshot)
         __atomic_load_n(&s_vendor_control_queue_metrics.dropped, __ATOMIC_RELAXED));
 }
 
+static int16_t limit_relative_delta(int16_t delta, const hid_mouse_axis_field_t *axis)
+{
+    if (axis->logical_minimum < 0 && axis->logical_maximum > 0) {
+        if (delta < axis->logical_minimum) return (int16_t)axis->logical_minimum;
+        if (delta > axis->logical_maximum) return (int16_t)axis->logical_maximum;
+    }
+    return delta;
+}
+
 static void sender_task(void *argument)
 {
     (void)argument;
@@ -2198,6 +2206,9 @@ static void sender_task(void *argument)
             if (s_clone_mouse_template_valid) {
                 memcpy(payload, s_clone_mouse_template, payload_length);
             }
+            /* 仅提交实际写入的 X/Y，窄轴容纳不了的余量留待下一份报告。 */
+            report.x = limit_relative_delta(report.x, &s_clone_mouse_layout.x);
+            report.y = limit_relative_delta(report.y, &s_clone_mouse_layout.y);
             if (!hid_mouse_report_apply_overlay(
                     &s_clone_mouse_layout, payload, payload_length,
                     report.buttons, report.x, report.y,
