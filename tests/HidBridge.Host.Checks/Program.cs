@@ -1649,6 +1649,20 @@ static void CheckMakcuStartupKeepsUiResponsive()
                         automation.MakcuModeRuntimePaused && elapsed < TimeSpan.FromSeconds(7) &&
                         page.StatusText.Contains("尚未验证 M 板角色", StringComparison.Ordinal),
                         "等待串口锁超时后，应恢复设置控件、保留 Makcu 设置并保持宏/Lua 暂停");
+
+                    page.MakcuModeCheckBox.Checked = false;
+                    Require(!page.MakcuVersionComboBox.Enabled,
+                        "关闭开关时应先尝试验证串口");
+                    using CancellationTokenSource closeDeadline = new(TimeSpan.FromSeconds(7));
+                    while (!page.MakcuVersionComboBox.Enabled)
+                    {
+                        await Task.Delay(20, closeDeadline.Token);
+                    }
+                    Require(!page.MakcuModeCheckBox.Checked && !settings.MakcuEnabled &&
+                        !new AutomationProfileStore(directory).LoadSettings().MakcuEnabled &&
+                        automation.MakcuModeRuntimePaused &&
+                        page.StatusText.Contains("未发送关闭命令", StringComparison.Ordinal),
+                        "无法取得 M 板连接时应允许关闭并保存 Host 设置，同时保持宏/Lua 暂停并说明板端未确认");
                 }
                 catch (Exception exception)
                 {
@@ -1672,7 +1686,7 @@ static void CheckMakcuStartupKeepsUiResponsive()
         lock (serialLock)
         {
             uiThread.Start();
-            Require(uiThread.Join(TimeSpan.FromSeconds(10)), "启动恢复阻塞了 WinForms 界面线程");
+            Require(uiThread.Join(TimeSpan.FromSeconds(17)), "Makcu 启动恢复或离线关闭阻塞了 WinForms 界面线程");
         }
     }
     finally
@@ -1687,6 +1701,7 @@ static void CheckMakcuStartupKeepsUiResponsive()
         throw new InvalidOperationException("Makcu 启动恢复界面检查失败", failure);
     }
     Console.WriteLine($"Makcu 启动恢复：串口锁占用时 WinForms 消息已处理，{elapsed.TotalSeconds:F2} 秒后设置恢复可操作，宏/Lua 保持暂停：PASS");
+    Console.WriteLine("Makcu 离线关闭：开关与配置均为关闭，宏/Lua 保持暂停，界面提示未发送板端关闭命令：PASS");
 }
 
 static void CheckMakcuReconnectStateSync()

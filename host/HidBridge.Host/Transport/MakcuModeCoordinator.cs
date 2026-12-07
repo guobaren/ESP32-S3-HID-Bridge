@@ -7,7 +7,8 @@ internal readonly record struct MakcuModeChangeResult(
     bool ActualEnabled,
     int ActualBaudRate,
     string Message,
-    bool ActualStateVerified = false);
+    bool ActualStateVerified = false,
+    bool ConnectionUnavailable = false);
 
 /// <summary>串口所有权由调用方持有；此接口只编排单读者握手与状态验证。</summary>
 internal interface IMakcuModeHandshake

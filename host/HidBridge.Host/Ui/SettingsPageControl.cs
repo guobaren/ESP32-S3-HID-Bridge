@@ -259,11 +259,11 @@ internal sealed class SettingsPageControl : UserControl
         _firmwareUpdateApiCheckBox.CheckedChanged += (_, _) => SaveSettings();
         if (_serialBridge is not null)
         {
-            _serialBridge.VerifiedMakcuModeObserved += QueueVerifiedMakcuModeSync;
+            _serialBridge.VerifiedControlModeObserved += QueueVerifiedControlModeSync;
             HandleCreated += (_, _) => SynchronizeVerifiedMakcuModeFromConnection(reportStatus: false);
             Disposed += (_, _) =>
             {
-                _serialBridge.VerifiedMakcuModeObserved -= QueueVerifiedMakcuModeSync;
+                _serialBridge.VerifiedControlModeObserved -= QueueVerifiedControlModeSync;
             };
         }
         LoadSettings();
@@ -817,7 +817,7 @@ internal sealed class SettingsPageControl : UserControl
         }
     }
 
-    private void QueueVerifiedMakcuModeSync()
+    private void QueueVerifiedControlModeSync()
     {
         if (IsDisposed || !IsHandleCreated)
         {
@@ -828,10 +828,16 @@ internal sealed class SettingsPageControl : UserControl
         {
             BeginInvoke(new Action(() =>
             {
-                if (!_makcuModeUserTransitionActive &&
-                    _serialBridge?.IsMakcuModeSessionReady == true)
+                if (_makcuModeUserTransitionActive)
                 {
-                    ApplyVerifiedMakcuMode(reportStatus: true);
+                    return;
+                }
+                if (!SynchronizeVerifiedMakcuModeFromConnection(reportStatus: true) &&
+                    !_controller.Settings.MakcuEnabled && _controller.MakcuModeRuntimePaused &&
+                    ResumeAutomationOnlyAfterA5Restore())
+                {
+                    _statusLabel.ForeColor = SuccessColor;
+                    _statusLabel.Text = "已验证 M 板处于 A5 / 921600，宏/Lua 已恢复。";
                 }
             }));
         }
@@ -984,6 +990,11 @@ internal sealed class SettingsPageControl : UserControl
             {
                 result = await _serialBridge.SetMakcuModeAsync(requestedEnabled);
             }
+            if (!requestedEnabled && result.ConnectionUnavailable)
+            {
+                SaveLocalMakcuOffWithoutBoard();
+                return;
+            }
             if (result.ActualStateVerified && result.ActualEnabled)
             {
                 _controller.Settings.MakcuProtocolVersion = _serialBridge.ActualMakcuProtocolVersion;
@@ -1039,6 +1050,31 @@ internal sealed class SettingsPageControl : UserControl
             _makcuModeUserTransitionActive = false;
             _makcuModeCheckBox.Enabled = true;
             _makcuVersionComboBox.Enabled = _serialBridge is not null;
+        }
+    }
+
+    private void SaveLocalMakcuOffWithoutBoard()
+    {
+        bool previous = _controller.Settings.MakcuEnabled;
+        _controller.Settings.MakcuEnabled = false;
+        try
+        {
+            _controller.SaveSettings(updateStartupRegistration: false);
+        }
+        catch
+        {
+            _controller.Settings.MakcuEnabled = previous;
+            throw;
+        }
+
+        SetMakcuModeCheckBox(false);
+        bool automationResumed = _serialBridge?.GetConnectedPortName() is not null &&
+            ResumeAutomationOnlyAfterA5Restore();
+        _statusLabel.ForeColor = SuccessColor;
+        _statusLabel.Text = "已关闭 Host 的 Makcu 设置。板端模式未确认，未发送关闭命令。";
+        if (!automationResumed)
+        {
+            _statusLabel.Text += " 验证 M 板处于 A5 后恢复宏/Lua。";
         }
     }
 

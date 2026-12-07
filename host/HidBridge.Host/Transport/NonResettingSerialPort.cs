@@ -21,7 +21,8 @@ internal static class NonResettingSerialPort
             throw new InvalidOperationException("无复位串口要求关闭握手、DTR 和 RTS。");
         }
 
-        // 与 pyserial 相同：GetCommState 后只用一次 SetCommState 同时关闭 DTR/RTS。
+        // 一次 SetCommState 同时配置目标速率并关闭 DTR/RTS。
+        // 刷写工具可能留下驱动无法重新应用的旧速率，例如 4000000。
         // 不能先分别 CLR DTR/RTS；其中一根仍处于旧电平时可能拉低 EN。
         // 临时句柄不收发数据、不刷新队列、不修改系统持久化的默认串口配置。
         using (SafeFileHandle handle = CreateFileW(@"\\.\" + port.PortName,
@@ -36,6 +37,7 @@ internal static class NonResettingSerialPort
             {
                 throw NativeFailure("读取串口控制线配置失败");
             }
+            state.BaudRate = (uint)port.BaudRate;
             state.Flags &= ~ControlLineMask;
             if (!SetCommState(handle, ref state))
             {

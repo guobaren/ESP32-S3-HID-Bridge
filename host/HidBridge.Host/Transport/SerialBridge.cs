@@ -86,7 +86,7 @@ internal sealed class SerialBridge : IBridgeTransport, IMakcuModeHandshake
     private long _backpressureCount;
 
     internal int ActualMakcuProtocolVersion { get; private set; } = 4;
-    internal event Action? VerifiedMakcuModeObserved;
+    internal event Action? VerifiedControlModeObserved;
 
     public SerialBridge(
         BridgeOptions options,
@@ -318,7 +318,8 @@ internal sealed class SerialBridge : IBridgeTransport, IMakcuModeHandshake
                 false,
                 Volatile.Read(ref _makcuModeEnabled) != 0,
                 Volatile.Read(ref _connectedBaudRate),
-                "尚未验证 M 板角色，无法切换 Makcu 模式。");
+                "尚未验证 M 板角色，无法切换 Makcu 模式。",
+                ConnectionUnavailable: true);
         }
 
         bool currentEnabled = Volatile.Read(ref _makcuModeEnabled) != 0;
@@ -934,9 +935,9 @@ internal sealed class SerialBridge : IBridgeTransport, IMakcuModeHandshake
                     _sessionStarted = false;
                     StartDeviceTrace(candidate, portName);
                     Console.WriteLine($"已连接 {portName} @ {baudRate} baud。");
-                    if (!legacyCompatibility && makcuEnabled)
+                    if (!legacyCompatibility)
                     {
-                        VerifiedMakcuModeObserved?.Invoke();
+                        VerifiedControlModeObserved?.Invoke();
                     }
                     return true;
                 }
